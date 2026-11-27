@@ -309,7 +309,10 @@ def test_shred_refuses_symlink(tmp_path):
     target = tmp_path / "target.bin"
     target.write_bytes(b"keep me")
     link = tmp_path / "link.bin"
-    link.symlink_to(target)
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlinks unavailable on this platform: {exc}")
     with pytest.raises(ValueError, match="symbolic link"):
         cv.secure_shred(link)
     assert target.read_bytes() == b"keep me"
