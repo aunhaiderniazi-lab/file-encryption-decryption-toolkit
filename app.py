@@ -145,14 +145,30 @@ def diff_indexes(ref: bytes, new: bytes) -> frozenset:
     return frozenset(i for i in range(len(new)) if i >= len(ref) or ref[i] != new[i])
 
 
-@st.cache_data(show_spinner=False)
 def seal_demo(message: str, passphrase: str, chunk: int) -> bytes:
+    """Seal with a fresh salt and nonce on every call; never cache on secrets."""
+    # No @st.cache_data: the passphrase would become a process-global cache key
+    # and identical ciphertext would be handed to different sessions.
     return cv.encrypt_bytes(message.encode("utf-8"), passphrase, DEMO_ITERATIONS, chunk)[0]
 
 
 # --------------------------------------------------------------------------- #
 # Tabs
 # --------------------------------------------------------------------------- #
+class HashWriter:
+    """Wraps a sink and hashes everything written to it, without buffering it."""
+
+    def __init__(self, fh, digest):
+        self.fh, self.digest = fh, digest
+
+    def write(self, data):
+        self.digest.update(data)
+        return self.fh.write(data)
+
+    def flush(self):
+        return self.fh.flush()
+
+
 class Tracked:
     """Wraps an upload so the progress bar advances as chunks are read."""
 
@@ -186,11 +202,14 @@ def tab_encrypt() -> None:
             st.error("Passphrases are empty or do not match.")
         else:
             bar, out = st.progress(0.0), io.BytesIO()
+            digest = hashlib.sha256()
             try:
                 up.seek(0)
-                res = cv.encrypt_stream(Tracked(up, up.size, bar.progress), out, pw, int(iterations), chunk)
-                res["ciphertext_sha256"] = hashlib.sha256(out.getvalue()).hexdigest()
-                st.session_state["enc"] = {"name": up.name + ".cvlt", "data": out.getvalue(), "meta": res}
+                res = cv.encrypt_stream(Tracked(up, up.size, bar.progress), HashWriter(out, digest),
+                                        pw, int(iterations), chunk)
+                res["ciphertext_sha256"] = digest.hexdigest()
+                out.seek(0)
+                st.session_state["enc"] = {"name": up.name + ".cvlt", "file": out, "meta": res}
             except Exception as exc:
                 st.session_state.pop("enc", None)
                 st.error(str(exc))
@@ -201,7 +220,7 @@ def tab_encrypt() -> None:
         meta = enc["meta"]
         verdict(True, f"Encrypted {meta['bytes_encrypted']:,} bytes in {meta['chunks']} chunk(s)",
                 f"plaintext  sha256  {meta['plaintext_sha256']}\nciphertext sha256  {meta['ciphertext_sha256']}")
-        st.download_button("Download encrypted file", enc["data"], enc["name"], "application/octet-stream")
+        st.download_button("Download encrypted file", enc["file"], enc["name"], "application/octet-stream")
         st.caption("Keep the passphrase safe. There is no recovery if it is lost.")
 
 
@@ -214,7 +233,8 @@ def tab_decrypt() -> None:
             up.seek(0)
             res = cv.decrypt_stream(Tracked(up, up.size, bar.progress), out, pw)
             name = up.name[:-5] if up.name.endswith(".cvlt") else up.name + ".decrypted"
-            st.session_state["dec"] = {"name": name, "data": out.getvalue(), "meta": res}
+            out.seek(0)
+            st.session_state["dec"] = {"name": name, "file": out, "meta": res}
         except Exception as exc:
             st.session_state.pop("dec", None)
             verdict(False, "Rejected", str(exc))
@@ -224,7 +244,7 @@ def tab_decrypt() -> None:
     if dec:
         verdict(True, f"Verified and decrypted {dec['meta']['bytes_restored']:,} bytes",
                 f"sha256  {dec['meta']['restored_sha256']}")
-        st.download_button("Download decrypted file", dec["data"], dec["name"], "application/octet-stream")
+        st.download_button("Download decrypted file", dec["file"], dec["name"], "application/octet-stream")
 
 
 def tab_inspect() -> None:
@@ -237,7 +257,7 @@ def tab_inspect() -> None:
         up.seek(0)
         source = (head, size, up)
     elif st.session_state.get("enc"):
-        data = st.session_state["enc"]["data"]
+        data = st.session_state["enc"]["file"].getvalue()
         source = (data[:64], len(data), io.BytesIO(data))
         st.caption("Showing the file you just encrypted.")
     if source is None:
@@ -294,7 +314,6 @@ def tab_lab() -> None:
         verdict(False, f"Rejected ({type(exc).__name__})", str(exc))
 
     if st.button("Seal again with a fresh salt and nonce"):
-        seal_demo.clear()
         st.rerun()
 
 

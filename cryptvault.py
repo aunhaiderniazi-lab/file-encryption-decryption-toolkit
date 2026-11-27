@@ -24,6 +24,7 @@ import os
 import secrets
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -40,6 +41,7 @@ TAG_LEN = 16
 KEY_LEN = 32
 DEFAULT_ITERATIONS = 600_000
 MIN_ITERATIONS = 100_000
+MAX_ITERATIONS = 10_000_000   # cap untrusted headers: no unbounded PBKDF2 work
 DEFAULT_CHUNK = 1 << 20        # 1 MiB
 MIN_CHUNK = 64
 MAX_CHUNK = 64 << 20           # 64 MiB, caps memory a tampered header can request
@@ -69,12 +71,15 @@ def sha256_file(path: Path) -> str:
 
 def secure_shred(path: Path, passes: int = 2, block: int = 1 << 20) -> None:
     """Overwrites a file (random passes, then zeros) in blocks, then unlinks it.
-    Best effort only: SSD wear levelling and journaling file systems may keep copies."""
+    Best effort only: SSD wear levelling and journaling file systems may keep copies.
+    Refuses symlinks so shredding can never destroy a link's target."""
+    if path.is_symlink():
+        raise ValueError("Refusing to shred a symbolic link.")
     if not path.is_file():
         return
     size = path.stat().st_size
 
-    def one_pass(make_bytes):
+    def one_pass(fh, make_bytes):
         fh.seek(0)
         left = size
         while left:
@@ -84,10 +89,11 @@ def secure_shred(path: Path, passes: int = 2, block: int = 1 << 20) -> None:
         fh.flush()
         os.fsync(fh.fileno())
 
-    with path.open("r+b") as fh:
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags), "r+b") as fh:
         for _ in range(passes):
-            one_pass(secrets.token_bytes)
-        one_pass(bytes)
+            one_pass(fh, secrets.token_bytes)
+        one_pass(fh, bytes)
     path.unlink()
 
 
@@ -113,6 +119,8 @@ def _aad(header: bytes, index: int, final: bool) -> bytes:
 def _check_params(iterations: int, chunk_size=None) -> None:
     if iterations < MIN_ITERATIONS:
         raise ValueError(f"Refusing weak KDF iteration count (< {MIN_ITERATIONS:,}).")
+    if iterations > MAX_ITERATIONS:
+        raise ValueError(f"Refusing excessive KDF iteration count (> {MAX_ITERATIONS:,}).")
     if chunk_size is not None and not MIN_CHUNK <= chunk_size <= MAX_CHUNK:
         raise ValueError(f"Chunk size must be between {MIN_CHUNK} and {MAX_CHUNK} bytes.")
 
@@ -248,11 +256,12 @@ def decrypt_bytes(blob: bytes, password: str):
 
 # --------------------------------------------------------------- file level
 def _atomic_write(out_path: Path, writer) -> None:
-    """Writes via writer(fh) to out_path.tmp, fsyncs, then atomically renames.
-    The temp file is removed on any failure, so no partial output survives."""
-    tmp = out_path.with_name(out_path.name + ".tmp")
+    """Writes to a unique temp file in the destination directory, fsyncs,
+    then atomically renames. A pre-planted <name>.tmp can no longer be followed."""
+    fd, tmp_name = tempfile.mkstemp(prefix=out_path.name + ".", suffix=".tmp", dir=str(out_path.parent))
+    tmp = Path(tmp_name)
     try:
-        with tmp.open("wb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             writer(fh)
             fh.flush()
             os.fsync(fh.fileno())
@@ -315,7 +324,6 @@ def build_cli() -> argparse.ArgumentParser:
     enc = sub.add_parser("encrypt", help="Encrypt a file with chunked AES-256-GCM")
     enc.add_argument("input", type=Path, help="Path to plaintext file")
     enc.add_argument("-o", "--output", type=Path, default=None, help="Output .cvlt path")
-    enc.add_argument("-p", "--password", default=None, help="Passphrase (prompts securely if omitted)")
     enc.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS,
                      help=f"PBKDF2 iterations (default: {DEFAULT_ITERATIONS})")
     enc.add_argument("--chunk-kib", type=int, default=DEFAULT_CHUNK // 1024,
@@ -326,7 +334,6 @@ def build_cli() -> argparse.ArgumentParser:
     dec = sub.add_parser("decrypt", help="Decrypt and verify a .cvlt file")
     dec.add_argument("input", type=Path, help="Path to .cvlt encrypted file")
     dec.add_argument("-o", "--output", type=Path, default=None, help="Restored plaintext path")
-    dec.add_argument("-p", "--password", default=None, help="Passphrase (prompts securely if omitted)")
 
     ins = sub.add_parser("inspect", help="Inspect the header of a .cvlt file")
     ins.add_argument("input", type=Path, help="Path to .cvlt file")
@@ -341,9 +348,9 @@ def main(argv=None) -> int:
                 print(f"{k}: {v}")
             return 0
 
-        password = args.password or getpass.getpass("Passphrase: ")
+        password = getpass.getpass("Passphrase: ")
         if args.command == "encrypt":
-            if not args.password and password != getpass.getpass("Confirm passphrase: "):
+            if password != getpass.getpass("Confirm passphrase: "):
                 print("Error: Passphrases do not match.", file=sys.stderr)
                 return 1
             res = encrypt_file(args.input, args.output, password, args.iterations,

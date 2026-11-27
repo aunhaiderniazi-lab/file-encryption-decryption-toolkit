@@ -1,4 +1,5 @@
 """Unit and negative tests for CryptVault. Run: pytest -v   (Author: Aun Haider Niazi)"""
+import getpass
 import io
 import math
 import os
@@ -304,6 +305,23 @@ def test_shred_missing_file_is_noop(tmp_path):
     cv.secure_shred(tmp_path / "nope.bin")
 
 
+def test_shred_refuses_symlink(tmp_path):
+    target = tmp_path / "target.bin"
+    target.write_bytes(b"keep me")
+    link = tmp_path / "link.bin"
+    link.symlink_to(target)
+    with pytest.raises(ValueError, match="symbolic link"):
+        cv.secure_shred(link)
+    assert target.read_bytes() == b"keep me"
+
+
+def test_hostile_iteration_header_cannot_burn_cpu():
+    blob = enc(b"x")
+    evil = blob[:5] + struct.pack(">I", 0xFFFFFFFF) + blob[9:]
+    with pytest.raises(ValueError, match="excessive KDF"):
+        cv.decrypt_bytes(evil, PW)
+
+
 def test_encrypt_with_shred_removes_source(tmp_path):
     src = tmp_path / "plain.txt"
     src.write_bytes(b"remove me after encrypting")
@@ -313,18 +331,20 @@ def test_encrypt_with_shred_removes_source(tmp_path):
 
 
 # ------------------------------------------------------------------- CLI
-def test_cli_roundtrip_and_failure(tmp_path, capsys):
+def test_cli_roundtrip_and_failure(tmp_path, capsys, monkeypatch):
+    answers = iter([PW, PW, PW, "bad"])
+    monkeypatch.setattr(getpass, "getpass", lambda *a, **k: next(answers))
     src = tmp_path / "n.txt"
     src.write_bytes(b"cli data " * 500)
     enc_path = tmp_path / "n.cvlt"
-    args = ["encrypt", str(src), "-o", str(enc_path), "-p", PW, "--iterations", str(IT), "--chunk-kib", "1"]
+    args = ["encrypt", str(src), "-o", str(enc_path), "--iterations", str(IT), "--chunk-kib", "1"]
     assert cv.main(args) == 0
     assert cv.main(["inspect", str(enc_path)]) == 0
     assert "chunk_size: 1024" in capsys.readouterr().out
     out = tmp_path / "n.out"
-    assert cv.main(["decrypt", str(enc_path), "-o", str(out), "-p", PW]) == 0
+    assert cv.main(["decrypt", str(enc_path), "-o", str(out)]) == 0
     assert out.read_bytes() == src.read_bytes()
-    assert cv.main(["decrypt", str(enc_path), "-o", str(tmp_path / "z"), "-p", "bad"]) == 1
+    assert cv.main(["decrypt", str(enc_path), "-o", str(tmp_path / "z")]) == 1
     assert "SECURITY ERROR" in capsys.readouterr().err
 
 
