@@ -231,7 +231,7 @@ def test_failed_decrypt_creates_nothing(tmp_path):
     bad = tmp_path / "x.cvlt"
     bad.write_bytes(enc(SAMPLE))
     with pytest.raises(PermissionError):
-        cv.decrypt_file(bad, tmp_path / "x.out", "nope")
+        cv.decrypt_file(bad, tmp_path / "x.out", "definitely-not-the-passphrase")
     assert not (tmp_path / "x.out").exists()
     assert not list(tmp_path.glob("*.tmp"))
 
