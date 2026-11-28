@@ -1,36 +1,127 @@
-# 🔐 CryptVault — Authenticated File Encryption & Decryption Toolkit
+# CryptVault - Authenticated File Encryption & Decryption Toolkit
 
-**Author:** Aun Haider Niazi  
-**Program:** BS Information Engineering Technology — Foundation University School of Science and Technology (FUSST)  
+Author: **Aun Haider Niazi** - BS Information Engineering Technology, Foundation University Islamabad (FUSST)
 
-## 📌 Overview
-**CryptVault** is an upgraded, cybersecurity-focused file encryption and decryption toolkit offering both a **CLI (`cryptvault.py`)** and a **dark-mode Streamlit web interface (`app.py`)**. Instead of basic unauthenticated encryption, it implements **Authenticated Encryption with Associated Data (AEAD)** using **AES-256-GCM** and **PBKDF2-HMAC-SHA256** key derivation.
+CryptVault encrypts files with **AES-256-GCM**, derives keys with **PBKDF2-HMAC-SHA256**, and streams data in chunks so large files never load fully into memory. Tampering is detected on every chunk.
 
-## 🛡️ Security Upgrades & Architecture
-1. **Authenticated Encryption (AES-256-GCM):** Provides both confidentiality and cryptographic integrity, immediately rejecting wrong passphrases or single-bit ciphertext modifications via GCM authentication tags.
-2. **OWASP-Aligned Key Derivation:** Uses `PBKDF2-HMAC-SHA256` (default **600,000 iterations**) with a fresh **16-byte CSPRNG salt** (`secrets.token_bytes`) per file to defeat rainbow tables and slow down brute-force attacks.
-3. **Header Authentication via AAD:** Packs file metadata (`CVLT` magic bytes, version, iteration count, salt, and 96-bit nonce) into a binary header bound as **Additional Authenticated Data (AAD)**—preventing header downgrade or parameter-tampering attacks.
-4. **Atomic Writes & Secure Shredding:** Writes via `.tmp` atomic replacement (`Path.replace`) to prevent partial file corruption and supports multi-pass random + zero overwrite (`--shred`) before unlinking plaintext files.
-5. **Interactive Tamper Lab & Pytest Suite:** Includes a built-in 1-bit tamper simulator in the UI and automated `pytest` security tests (`tests/test_cryptvault.py`).
+## Features
+- Authenticated encryption (confidentiality + integrity)
+- Chunked streaming, constant memory (default 1 MiB chunks)
+- Header binding through AAD, so header edits are detected
+- Chunk reordering, duplication and truncation detection
+- Atomic writes: failed decryption never leaves partial output
+- SHA-256 reporting for plaintext and ciphertext
+- Optional multi-pass file shredding
+- CLI (`encrypt`, `decrypt`, `inspect`) and dark-mode Streamlit UI
+- Reads legacy v1 files
 
-## ⚠️ Threat Model
-* **Protects Against:** Unauthorized offline access to stored files, passive interception, ciphertext bit-flipping, header parameter tampering, and rainbow-table key recovery.
-* **Out of Scope:** Active keyloggers/malware on an unlocked host, memory-dump attacks while unlocked, or weak user-chosen passphrases.
+## Architecture
 
-## 🚀 Quick Start
+```
+cryptvault.py   core library + CLI
+app.py          Streamlit UI (encrypt, decrypt, inspect, tamper demo)
+tests/          pytest suite (67 tests)
+```
+
+## Binary Format (v2)
+
+Header: 37 bytes, big-endian.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | Magic `CVLT` |
+| 4 | 1 | Format version (`2`) |
+| 5 | 4 | PBKDF2 iterations |
+| 9 | 16 | Salt (CSPRNG, one per file) |
+| 25 | 8 | Nonce prefix (CSPRNG, one per file) |
+| 33 | 4 | Chunk size in bytes |
+
+Body: a sequence of AES-GCM chunks. Each chunk is `ciphertext || 16-byte tag`. The final chunk is the only one that may be short.
+
+**Per-chunk nonce:** `nonce_prefix (8 B) || chunk_index (4 B, big-endian)`
+
+**Per-chunk AAD:** `header (37 B) || chunk_index (4 B) || final_flag (1 B)`
+
+The AAD design means:
+- Editing any header byte breaks every chunk's tag.
+- Reordering or duplicating chunks breaks the index in the AAD.
+- Truncating the file breaks the `final_flag` on the new last chunk.
+- Appending data breaks the `final_flag` on the old last chunk.
+
+## Key Derivation
+
+PBKDF2-HMAC-SHA256 turns the passphrase into a 256-bit key.
+- Default: 600,000 iterations (OWASP guidance)
+- Decryption refuses fewer than 100,000 iterations, which blocks KDF downgrade attacks.
+- Chunk size is capped at 64 MiB, so a tampered header cannot force a huge allocation.
+
+## Threat Model
+
+**Protected against**
+- Reading the file without the passphrase (confidentiality)
+- Modifying ciphertext, header, chunk order, or length (integrity and authenticity)
+- Brute-forcing weak passphrases, slowed by PBKDF2 (partial mitigation)
+- Leaving partial plaintext on disk after a failed decryption
+
+**Not protected against**
+- A weak passphrase. PBKDF2 slows guessing but cannot save a short or common passphrase.
+- Malware or a compromised machine that can read the passphrase or the decrypted data
+- Secure shredding on SSDs, journaling file systems and cloud-synced folders. Overwriting is best effort, and copies may survive.
+- Side channels beyond what the `cryptography` library provides
+- Key management: the scheme is passphrase-only, with no key escrow and no recovery if the passphrase is lost
+
+## Setup
+
 ```bash
-git clone https://github.com/aunhaiderniazi-lab/file-encryption-decryption-toolkit.git
-cd file-encryption-decryption-toolkit
 pip install -r requirements.txt
+```
 
-# Launch Dark-Mode Web UI
+## CLI Usage
+
+```bash
+# Encrypt (prompts for passphrase if -p is omitted)
+python cryptvault.py encrypt report.pdf --chunk-kib 1024
+
+# Encrypt and securely delete the original
+python cryptvault.py encrypt report.pdf --shred
+
+# Inspect header without a passphrase
+python cryptvault.py inspect report.pdf.cvlt
+
+# Decrypt and verify
+python cryptvault.py decrypt report.pdf.cvlt -o report_restored.pdf
+```
+
+## Streamlit UI
+
+```bash
 streamlit run app.py
+```
 
-# Or use the CLI
-python cryptvault.py encrypt secret.pdf --shred
-python cryptvault.py inspect secret.pdf.cvlt
-python cryptvault.py decrypt secret.pdf.cvlt
+Tabs:
+- **Encrypt:** choose iterations and chunk size, download the `.cvlt` file.
+- **Decrypt:** verify and restore, shows the restored SHA-256.
+- **Inspect header:** shows header fields and the layout.
+- **Tamper demo:** encrypts a message, applies an attack (bit flip, header edit, truncation, reorder, append, wrong passphrase), and shows the rejection.
 
-# Run Security Tests
+## Tests
+
+```bash
 pytest -v
 ```
+
+The suite covers:
+- round trips at chunk boundaries (0, 1, chunk-1, chunk, chunk+1 bytes)
+- wrong passphrase and empty passphrase
+- bit flips in every chunk, including tag bytes
+- truncation, appended data, chunk reordering and duplication
+- every header byte (except the iteration field, tested separately)
+- hostile iteration and chunk-size values
+- AAD binding, including a header swap
+- atomic output: failed decryption creates no output
+- shredding, CLI, legacy v1 files
+- memory test: a 20 MiB file streams in under 4 MiB peak
+
+## Author
+
+Aun Haider Niazi - BS Information Engineering Technology, Foundation University Islamabad (FUSST)
