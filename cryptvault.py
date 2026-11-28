@@ -42,6 +42,7 @@ KEY_LEN = 32
 DEFAULT_ITERATIONS = 600_000
 MIN_ITERATIONS = 100_000
 MAX_ITERATIONS = 10_000_000   # cap untrusted headers: no unbounded PBKDF2 work
+MIN_PASSPHRASE_LEN = 8          # policy: refuse trivially weak passphrases
 DEFAULT_CHUNK = 1 << 20        # 1 MiB
 MIN_CHUNK = 64
 MAX_CHUNK = 64 << 20           # 64 MiB, caps memory a tampered header can request
@@ -56,6 +57,8 @@ def derive_key(password: str, salt: bytes, iterations: int = DEFAULT_ITERATIONS)
     """Derives a 256-bit AES key from a passphrase using PBKDF2-HMAC-SHA256."""
     if not password:
         raise ValueError("Passphrase cannot be empty.")
+    if len(password) < MIN_PASSPHRASE_LEN:
+        raise ValueError(f"Passphrase must be at least {MIN_PASSPHRASE_LEN} characters long.")
     kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=KEY_LEN, salt=salt, iterations=iterations)
     return kdf.derive(password.encode("utf-8"))
 
