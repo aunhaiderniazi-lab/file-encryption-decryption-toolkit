@@ -50,11 +50,7 @@ pytest -v
 - A weak passphrase is still easy to guess. The key derivation slows guessing down but can't fix a short passphrase.
 - Secure deletion is best effort. On SSDs and in synced folders, old copies may remain.
 - There is no recovery. If you lose the passphrase, the file can't be decrypted.
-- I have not reviewed this code with a security expert.
-
-## What I found hardest
-
-[Aun: 2-3 lines in your own words.]
+- The code has not had a security review.
 
 ## Author
 
