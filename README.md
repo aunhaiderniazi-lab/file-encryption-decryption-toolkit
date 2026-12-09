@@ -16,7 +16,7 @@ The file format is described in the code comments in `cryptvault.py`.
 
 - `cryptvault.py`: the encryption code and command-line tool
 - `app.py`: a Streamlit page with encrypt, decrypt, header inspection and a tamper demo
-- `tests/test_cryptvault.py`: 67 tests
+- `tests/test_cryptvault.py`: 69 tests (one platform-specific symlink test can skip)
 - `requirements.txt`: the libraries needed
 
 ## Setup and run
