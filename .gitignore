@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# CryptVault scratch outputs / runtime data
+*.cvlt
+*.decrypted
+*.tmp
+report_restored.pdf
+report_restored.*
