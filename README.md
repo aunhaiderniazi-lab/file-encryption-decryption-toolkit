@@ -47,7 +47,7 @@
 - `pip install -r requirements.txt`
 
 **Libraries:** `cryptography`, `streamlit`, `pandas`, `pytest`.
-**Verification used:** Python 3.13; full test suite; CLI; Streamlit in real browser + `AppTest`.
+**Tested on:** Python 3.13.
 
 ---
 
@@ -197,9 +197,7 @@ pytest -v
 pytest -v
 ```
 
-**Full suite verification:** 69 collected; on this Windows environment **68 passed + 1 skipped**; the skipped test is `test_shred_refuses_symlink`, which needs symlink creation; symlink-capable environments can run it. Symlink test is platform-specific, not a failed check. `git diff --check` passes.
-
-**Verified manually:** CLI encrypt/inspect/decrypt; byte-for-byte roundtrip; SHA-256; multi-chunk; wrong passphrase; ciphertext + header tamper; truncation; append; reordering + duplication; no partial output; existing output preserved; shred temp source; streaming; `.cvlt`; Streamlit rendered **Encrypt**, **Decrypt**, **Inspect header**, **Tamper lab**; no-tampering accepted; `Flip one bit` rejected; no console errors.
+The suite collects 69 tests. On Windows, `test_shred_refuses_symlink` skips because it needs symlink creation; it runs on Linux and macOS.
 
 ---
 
