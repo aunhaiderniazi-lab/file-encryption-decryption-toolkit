@@ -179,7 +179,7 @@ streamlit run app.py
 - **Decrypt** - upload `.cvlt`, passphrase; verify + download restored output; rejection message on wrong passphrase / tamper.
 - **Inspect header** - no passphrase; header fields + byte map; header stored in clear; protected by authentication on decryption.
 - **Tamper lab** - seal short message; choose chunk size; apply no-tampering control or attacks; see changed bytes; authentication accepted/rejected; seal again with fresh salt + nonce.
-- **Files are processed in memory on the machine running Streamlit**, outputs are returned as downloads, not committed or shared; no repo runtime data is added.
+- **Files are processed in memory on the machine running Streamlit** and returned as downloads. Nothing is uploaded anywhere.
 
 ---
 
