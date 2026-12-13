@@ -242,3 +242,7 @@ Source details are in `cryptvault.py`. **Header metadata is clear; payload is en
 ## Author
 
 Aun Haider Niazi, BS Information Engineering Technology, Foundation University Islamabad (FUSST)
+
+## License
+
+MIT License. See [LICENSE](LICENSE).
