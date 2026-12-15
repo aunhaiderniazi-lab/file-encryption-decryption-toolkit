@@ -7,6 +7,8 @@
 **Repo:** `aunhaiderniazi-lab/file-encryption-decryption-toolkit`
 **Author:** Aun Haider Niazi, BS Information Engineering Technology, Foundation University Islamabad (FUSST)
 
+![CryptVault web page, Encrypt tab](docs/screenshot.png)
+
 ---
 
 ## What it does
